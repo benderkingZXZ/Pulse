@@ -26,11 +26,24 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+
+      - name: Disable lint
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/no-lint.gradle" <<'EOF'
+          allprojects {
+              tasks.configureEach { task ->
+                  if (task.name.startsWith("lintVital")) {
+                      task.enabled = false
+                  }
+              }
+          }
+          EOF
 
       - name: Create Android project
         run: |

@@ -1,33 +1,50 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'add_service_screen.dart';
-import 'login_screen.dart';
+import 'service_item.dart';
+import 'service_screen.dart';
 import 'ui.dart';
 
-class ServiceItem {
-  final String name;
-  final String url;
-  final String time;
-  final String status;
-  final Color color;
-
-  const ServiceItem(this.name, this.url, this.time, this.status, this.color);
+String servicesWord(int count) {
+  final int last = count % 10;
+  final int lastTwo = count % 100;
+  if (last == 1 && lastTwo != 11) return 'сервис';
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return 'сервиса';
+  return 'сервисов';
 }
 
-const List<ServiceItem> services = [
-  ServiceItem('Payments API', 'api.payflow.io/v2', '142 мс', 'Работает', greenColor),
-  ServiceItem('Auth Service', 'auth.nimbus.dev', '88 мс', 'Работает', greenColor),
-  ServiceItem('Media CDN', 'cdn.mediabox.app', '310 мс', 'Деградация', yellowColor),
-  ServiceItem('Search API', 'search.quanta.io', '—', 'Недоступен', redColor),
-  ServiceItem('Notifications', 'push.relay.net', '64 мс', 'Работает', greenColor),
-];
+int countStatus(List<ServiceItem> items, String status) {
+  int count = 0;
+  for (final item in items) {
+    if (item.status == status) {
+      count++;
+    }
+  }
+  return count;
+}
 
-const List<double> barHeights = [
-  10.0, 14.0, 8.0, 16.0, 22.0, 12.0, 26.0, 18.0, 30.0, 14.0,
-  10.0, 12.0, 20.0, 24.0, 18.0, 12.0, 16.0, 10.0, 22.0, 26.0,
-];
+double? averageUptime(List<ServiceItem> items) {
+  double sum = 0;
+  int count = 0;
+  for (final item in items) {
+    final double? value = item.uptime;
+    if (value != null) {
+      sum += value;
+      count++;
+    }
+  }
+  if (count == 0) return null;
+  return sum / count;
+}
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final User user;
+
+  const HomeScreen({super.key, required this.user});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -35,6 +52,83 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int tab = 0;
+  late Stream<QuerySnapshot<Map<String, dynamic>>> servicesStream;
+  StreamSubscription<String>? tokenSubscription;
+  StreamSubscription<RemoteMessage>? messageSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    servicesStream = FirebaseFirestore.instance
+        .collection('users/${widget.user.uid}/services')
+        .orderBy('createdAt')
+        .snapshots();
+    setupPush();
+  }
+
+  @override
+  void dispose() {
+    tokenSubscription?.cancel();
+    messageSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> saveToken(String token) async {
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(widget.user.uid).set(
+        {
+          'fcmTokens': FieldValue.arrayUnion([token]),
+        },
+        SetOptions(merge: true),
+      );
+    } catch (e) {
+      debugPrint('token save failed: $e');
+    }
+  }
+
+  void showMessage(RemoteMessage message) {
+    if (!mounted) return;
+    final RemoteNotification? notification = message.notification;
+    if (notification == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${notification.title ?? ''}\n${notification.body ?? ''}')),
+    );
+  }
+
+  Future<void> setupPush() async {
+    try {
+      final FirebaseMessaging messaging = FirebaseMessaging.instance;
+      messageSubscription = FirebaseMessaging.onMessage.listen(showMessage);
+      tokenSubscription = messaging.onTokenRefresh.listen(saveToken);
+      await messaging.requestPermission();
+      final String? token = await messaging.getToken();
+      if (token != null) {
+        await saveToken(token);
+      }
+    } catch (e) {
+      debugPrint('push setup failed: $e');
+    }
+  }
+
+  Future<void> logout() async {
+    try {
+      final String? token = await FirebaseMessaging.instance
+          .getToken()
+          .timeout(const Duration(seconds: 3));
+      if (token != null) {
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(widget.user.uid)
+            .update({
+              'fcmTokens': FieldValue.arrayRemove([token]),
+            })
+            .timeout(const Duration(seconds: 3));
+      }
+    } catch (e) {
+      debugPrint('token remove failed: $e');
+    }
+    await FirebaseAuth.instance.signOut();
+  }
 
   void openAddService() {
     Navigator.of(context).push(
@@ -42,10 +136,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void logout() {
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (context) => const LoginScreen()),
-      (route) => false,
+  void openService(ServiceItem item) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (context) => ServiceScreen(uid: widget.user.uid, serviceId: item.id),
+      ),
     );
   }
 
@@ -79,7 +174,44 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget buildUptimeCard() {
+  Widget buildCounter(String label, int value, Color color) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$value',
+            style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 2),
+          Text(label, style: const TextStyle(color: mutedColor, fontSize: 11)),
+        ],
+      ),
+    );
+  }
+
+  Widget buildUptimeCard(List<ServiceItem> items) {
+    final int up = countStatus(items, 'up');
+    final int degraded = countStatus(items, 'degraded');
+    final int down = countStatus(items, 'down');
+    final int pending = countStatus(items, 'pending');
+
+    String bannerText = 'Все системы работают';
+    Color bannerColor = greenColor;
+    if (items.isEmpty) {
+      bannerText = 'Пока нет сервисов';
+      bannerColor = mutedColor;
+    } else if (down > 0) {
+      bannerText = 'Недоступно: $down';
+      bannerColor = redColor;
+    } else if (degraded > 0) {
+      bannerText = 'Деградация: $degraded';
+      bannerColor = yellowColor;
+    } else if (pending == items.length) {
+      bannerText = 'Идёт первая проверка';
+      bannerColor = mutedColor;
+    }
+
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -99,50 +231,36 @@ class _HomeScreenState extends State<HomeScreen> {
               Container(
                 width: 8,
                 height: 8,
-                decoration: const BoxDecoration(color: greenColor, shape: BoxShape.circle),
+                decoration: BoxDecoration(color: bannerColor, shape: BoxShape.circle),
               ),
               const SizedBox(width: 8),
-              const Text(
-                'Все системы работают',
-                style: TextStyle(color: greenColor, fontSize: 12),
-              ),
+              Text(bannerText, style: TextStyle(color: bannerColor, fontSize: 12)),
             ],
           ),
           const SizedBox(height: 14),
-          const Text(
-            '99.97%',
-            style: TextStyle(color: textColor, fontSize: 40, fontWeight: FontWeight.w700),
+          Text(
+            uptimeText(averageUptime(items)),
+            style: const TextStyle(color: textColor, fontSize: 40, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 4),
           const Text(
-            'Аптайм за последние 30 дней',
+            'Средний аптайм по всем проверкам',
             style: TextStyle(color: mutedColor, fontSize: 12),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            height: 32,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (final height in barHeights)
-                  Container(
-                    width: 4,
-                    height: height,
-                    margin: const EdgeInsets.only(right: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF3B4A9E),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-              ],
-            ),
+          Row(
+            children: [
+              buildCounter('Работает', up, greenColor),
+              buildCounter('Деградация', degraded, yellowColor),
+              buildCounter('Недоступно', down, redColor),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget buildServicesTitle() {
+  Widget buildServicesTitle(int count) {
     return Row(
       children: [
         const Expanded(
@@ -157,95 +275,126 @@ class _HomeScreenState extends State<HomeScreen> {
             color: const Color(0xFF1E2447),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Text(
-            '${services.length}',
-            style: const TextStyle(color: mutedColor, fontSize: 12),
-          ),
+          child: Text('$count', style: const TextStyle(color: mutedColor, fontSize: 12)),
         ),
       ],
     );
   }
 
   Widget buildServiceRow(ServiceItem item) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: item.color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final Color color = statusColor(item.status);
+    return InkWell(
+      onTap: () => openService(item),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: textColor, fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.url,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: mutedColor, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  item.name,
-                  style: const TextStyle(color: textColor, fontSize: 14, fontWeight: FontWeight.w600),
+                  latencyText(item.latencyMs),
+                  style: const TextStyle(color: textColor, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 2),
-                Text(item.url, style: const TextStyle(color: mutedColor, fontSize: 11)),
+                Text(statusText(item.status), style: TextStyle(color: color, fontSize: 11)),
               ],
             ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                item.time,
-                style: const TextStyle(color: textColor, fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 2),
-              Text(item.status, style: TextStyle(color: item.color, fontSize: 11)),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget buildServiceList() {
+  Widget buildServiceList(List<ServiceItem> items) {
+    if (items.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor),
+        ),
+        child: const Text(
+          'Сервисов пока нет. Нажмите + и добавьте первый адрес для проверки.',
+          style: TextStyle(color: mutedColor, fontSize: 13),
+        ),
+      );
+    }
     final List<Widget> rows = [];
-    for (int i = 0; i < services.length; i++) {
+    for (int i = 0; i < items.length; i++) {
       if (i > 0) {
         rows.add(const Divider(height: 1, color: borderColor));
       }
-      rows.add(buildServiceRow(services[i]));
+      rows.add(buildServiceRow(items[i]));
     }
     return Container(
       decoration: BoxDecoration(
-        color: cardColor,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: borderColor),
       ),
-      child: Column(children: rows),
+      child: Material(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: rows),
+      ),
     );
   }
 
-  Widget buildOverview() {
+  Widget buildOverview(List<ServiceItem> items) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
       children: [
-        buildHeader('Мониторинг', '${services.length} сервисов под наблюдением', true),
+        buildHeader(
+          'Мониторинг',
+          '${items.length} ${servicesWord(items.length)} под наблюдением',
+          true,
+        ),
         const SizedBox(height: 20),
-        buildUptimeCard(),
+        buildUptimeCard(items),
         const SizedBox(height: 24),
-        buildServicesTitle(),
+        buildServicesTitle(items.length),
         const SizedBox(height: 12),
-        buildServiceList(),
+        buildServiceList(items),
       ],
     );
   }
 
-  Widget buildServicesTab() {
+  Widget buildServicesTab(List<ServiceItem> items) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
       children: [
         buildHeader('Сервисы', 'Все проверяемые адреса', true),
         const SizedBox(height: 20),
-        buildServiceList(),
+        buildServiceList(items),
       ],
     );
   }
@@ -264,7 +413,12 @@ class _HomeScreenState extends State<HomeScreen> {
           Icon(icon, color: mutedColor, size: 20),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(title, style: const TextStyle(color: textColor, fontSize: 14)),
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: textColor, fontSize: 14),
+            ),
           ),
           const Icon(Icons.chevron_right, color: mutedColor, size: 20),
         ],
@@ -273,14 +427,16 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget buildSettings() {
+    final String? name = widget.user.displayName;
+    final String? email = widget.user.email;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
       children: [
         buildHeader('Настройки', 'Аккаунт и уведомления', false),
         const SizedBox(height: 20),
-        buildSettingRow(Icons.person_outline, 'Профиль'),
+        buildSettingRow(Icons.person_outline, name ?? email ?? 'Профиль'),
+        buildSettingRow(Icons.alternate_email, email ?? '-'),
         buildSettingRow(Icons.notifications_none, 'Уведомления'),
-        buildSettingRow(Icons.dark_mode_outlined, 'Тема оформления'),
         buildSettingRow(Icons.info_outline, 'О приложении'),
         const SizedBox(height: 14),
         PrimaryButton(text: 'Выйти', onPressed: logout, secondary: true),
@@ -288,19 +444,44 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget buildMessage(String text) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: MessageText(text: text, color: redColor),
+      ),
+    );
+  }
+
+  Widget buildBody(AsyncSnapshot<QuerySnapshot<Map<String, dynamic>>> snapshot) {
+    if (tab == 2) {
+      return buildSettings();
+    }
+    if (snapshot.hasError) {
+      return buildMessage('Не удалось загрузить сервисы: ${snapshot.error}');
+    }
+    final QuerySnapshot<Map<String, dynamic>>? data = snapshot.data;
+    if (data == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final List<ServiceItem> items = [
+      for (final doc in data.docs) ServiceItem.fromMap(doc.id, doc.data()),
+    ];
+    if (tab == 0) {
+      return buildOverview(items);
+    }
+    return buildServicesTab(items);
+  }
+
   @override
   Widget build(BuildContext context) {
-    Widget body;
-    if (tab == 0) {
-      body = buildOverview();
-    } else if (tab == 1) {
-      body = buildServicesTab();
-    } else {
-      body = buildSettings();
-    }
-
     return Scaffold(
-      body: SafeArea(child: body),
+      body: SafeArea(
+        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: servicesStream,
+          builder: (context, snapshot) => buildBody(snapshot),
+        ),
+      ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           border: Border(top: BorderSide(color: borderColor)),

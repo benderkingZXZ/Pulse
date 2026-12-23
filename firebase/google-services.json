@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "547269932715",
+    "project_id": "pulse-afc97",
+    "storage_bucket": "pulse-afc97.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:547269932715:android:00abfc03e35f90eb6969ee",
+        "android_client_info": {
+          "package_name": "kz.pulse.pulse_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBoEmgZyxi9LQIBC4tvw6OueeCLrsn8JAc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

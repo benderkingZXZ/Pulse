@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'ui.dart';
 
@@ -14,9 +18,17 @@ class _AddServiceScreenState extends State<AddServiceScreen> {
   final TextEditingController codeController = TextEditingController(text: '200');
   final List<String> methods = ['GET', 'POST'];
   final List<String> intervals = ['30 сек', '60 сек', '5 мин', '15 мин'];
+  final Map<String, int> intervalSeconds = {
+    '30 сек': 30,
+    '60 сек': 60,
+    '5 мин': 300,
+    '15 мин': 900,
+  };
   String method = 'GET';
   String interval = '60 сек';
   bool notify = true;
+  bool saving = false;
+  String? error;
 
   @override
   void dispose() {
@@ -28,6 +40,65 @@ class _AddServiceScreenState extends State<AddServiceScreen> {
 
   void close() {
     Navigator.of(context).pop();
+  }
+
+  Future<void> save() async {
+    final String name = nameController.text.trim();
+    final String url = urlController.text.trim();
+    final int? code = int.tryParse(codeController.text.trim());
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      setState(() => error = 'Нужно войти в аккаунт');
+      return;
+    }
+    if (name.isEmpty || name.length > 60) {
+      setState(() => error = 'Название должно быть от 1 до 60 символов');
+      return;
+    }
+    if (url.length > 500 || !RegExp(r'^https?://[^ ]+$').hasMatch(url)) {
+      setState(() => error = 'Адрес должен начинаться с http:// или https://');
+      return;
+    }
+    if (code == null || code < 100 || code > 599) {
+      setState(() => error = 'Код ответа: число от 100 до 599');
+      return;
+    }
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await FirebaseFirestore.instance.collection('users/${user.uid}/services').add({
+        'name': name,
+        'url': url,
+        'method': method,
+        'intervalSec': intervalSeconds[interval] ?? 60,
+        'expectedStatus': code,
+        'notify': notify,
+        'status': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+        'nextCheckAt': FieldValue.serverTimestamp(),
+      }).timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      return;
+    } on TimeoutException {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      return;
+    } on FirebaseException catch (e) {
+      if (!mounted) return;
+      if (e.code == 'permission-denied') {
+        setState(() => error = 'Нет доступа к базе. Проверьте, что правила Firestore загружены (firebase deploy).');
+      } else {
+        setState(() => error = 'Не удалось сохранить: ${e.code}');
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => error = 'Не удалось сохранить: $e');
+    }
+    if (!mounted) return;
+    setState(() => saving = false);
   }
 
   Widget buildDropdown(
@@ -167,6 +238,10 @@ class _AddServiceScreenState extends State<AddServiceScreen> {
                     ),
                     const SizedBox(height: 16),
                     buildNotifyRow(),
+                    if (error != null) ...[
+                      const SizedBox(height: 16),
+                      MessageText(text: error!, color: redColor),
+                    ],
                   ],
                 ),
               ),
@@ -180,7 +255,7 @@ class _AddServiceScreenState extends State<AddServiceScreen> {
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: PrimaryButton(text: 'Сохранить', onPressed: close),
+                    child: PrimaryButton(text: 'Сохранить', onPressed: save, loading: saving),
                   ),
                 ],
               ),

@@ -1,0 +1,8 @@
+import 'package:firebase_core/firebase_core.dart';
+
+const FirebaseOptions firebaseOptions = FirebaseOptions(
+  apiKey: 'REPLACE_ME',
+  appId: 'REPLACE_ME',
+  messagingSenderId: 'REPLACE_ME',
+  projectId: 'REPLACE_ME',
+);

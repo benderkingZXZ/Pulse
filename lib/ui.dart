@@ -19,6 +19,64 @@ OutlineInputBorder fieldBorder(Color color) {
   );
 }
 
+String authMessage(String code, String? message) {
+  switch (code) {
+    case 'invalid-email':
+      return 'Некорректный email';
+    case 'user-disabled':
+      return 'Аккаунт отключён';
+    case 'user-not-found':
+    case 'wrong-password':
+    case 'invalid-credential':
+      return 'Неверный email или пароль';
+    case 'email-already-in-use':
+      return 'Этот email уже зарегистрирован';
+    case 'weak-password':
+      return 'Слишком простой пароль';
+    case 'too-many-requests':
+      return 'Слишком много попыток, попробуйте позже';
+    case 'network-request-failed':
+      return 'Нет соединения с сетью';
+    case 'operation-not-allowed':
+      return 'В Firebase не включён вход по email и паролю';
+    default:
+      return 'Ошибка: $code ${message ?? ''}';
+  }
+}
+
+Color statusColor(String status) {
+  if (status == 'up') return greenColor;
+  if (status == 'degraded') return yellowColor;
+  if (status == 'down') return redColor;
+  return mutedColor;
+}
+
+String statusText(String status) {
+  if (status == 'up') return 'Работает';
+  if (status == 'degraded') return 'Деградация';
+  if (status == 'down') return 'Недоступен';
+  return 'Проверяется';
+}
+
+String latencyText(int? ms) {
+  if (ms == null) return '-';
+  return '$ms мс';
+}
+
+String uptimeText(double? value) {
+  if (value == null) return '-';
+  return '${value.toStringAsFixed(2)}%';
+}
+
+String two(int number) {
+  if (number < 10) return '0$number';
+  return '$number';
+}
+
+String formatTime(DateTime time) {
+  return '${two(time.day)}.${two(time.month)} ${two(time.hour)}:${two(time.minute)}:${two(time.second)}';
+}
+
 class PulseLogo extends StatelessWidget {
   const PulseLogo({super.key});
 
@@ -102,33 +160,55 @@ class PrimaryButton extends StatelessWidget {
   final String text;
   final VoidCallback onPressed;
   final bool secondary;
+  final bool loading;
 
   const PrimaryButton({
     super.key,
     required this.text,
     required this.onPressed,
     this.secondary = false,
+    this.loading = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final Color background = secondary ? secondaryButtonColor : primaryColor;
     return SizedBox(
       width: double.infinity,
       height: 48,
       child: ElevatedButton(
-        onPressed: onPressed,
+        onPressed: loading ? null : onPressed,
         style: ElevatedButton.styleFrom(
-          backgroundColor: secondary ? secondaryButtonColor : primaryColor,
+          backgroundColor: background,
+          disabledBackgroundColor: background,
           foregroundColor: textColor,
           elevation: 0,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
-        child: Text(
-          text,
-          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-        ),
+        child: loading
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2, color: textColor),
+              )
+            : Text(
+                text,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
       ),
     );
+  }
+}
+
+class MessageText extends StatelessWidget {
+  final String text;
+  final Color color;
+
+  const MessageText({super.key, required this.text, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(text, style: TextStyle(color: color, fontSize: 13));
   }
 }
 
