@@ -1,5 +1,6 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'home_screen.dart';
 import 'ui.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -15,6 +16,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final TextEditingController passwordController = TextEditingController();
   final TextEditingController confirmController = TextEditingController();
   bool agree = true;
+  bool loading = false;
+  String? error;
 
   @override
   void dispose() {
@@ -29,11 +32,61 @@ class _RegisterScreenState extends State<RegisterScreen> {
     Navigator.of(context).pop();
   }
 
-  void register() {
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (context) => const HomeScreen()),
-      (route) => false,
-    );
+  Future<void> register() async {
+    final String name = nameController.text.trim();
+    final String email = emailController.text.trim();
+    final String password = passwordController.text;
+    if (name.isEmpty || name.length > 80) {
+      setState(() => error = 'Введите имя, не длиннее 80 символов');
+      return;
+    }
+    if (email.isEmpty) {
+      setState(() => error = 'Введите email');
+      return;
+    }
+    if (password.length < 8) {
+      setState(() => error = 'Пароль должен быть не короче 8 символов');
+      return;
+    }
+    if (password != confirmController.text) {
+      setState(() => error = 'Пароли не совпадают');
+      return;
+    }
+    if (!agree) {
+      setState(() => error = 'Нужно согласиться с условиями использования');
+      return;
+    }
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      final UserCredential credential = await FirebaseAuth.instance
+          .createUserWithEmailAndPassword(email: email, password: password);
+      final User? user = credential.user;
+      if (user != null) {
+        try {
+          await user.updateDisplayName(name);
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .set({'name': name, 'email': email}, SetOptions(merge: true));
+        } catch (e) {
+          debugPrint('profile save failed: $e');
+        }
+      }
+      if (!mounted) return;
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      return;
+    } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
+      setState(() => error = authMessage(e.code, e.message));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => error = 'Не удалось зарегистрироваться: $e');
+    }
+    if (!mounted) return;
+    setState(() => loading = false);
   }
 
   @override
@@ -115,7 +168,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              PrimaryButton(text: 'Зарегистрироваться', onPressed: register),
+              if (error != null) ...[
+                MessageText(text: error!, color: redColor),
+                const SizedBox(height: 12),
+              ],
+              PrimaryButton(text: 'Зарегистрироваться', onPressed: register, loading: loading),
               const SizedBox(height: 20),
               const OrDivider(),
               const SizedBox(height: 20),
