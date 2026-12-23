@@ -40,6 +40,22 @@ jobs:
           cp -r "$SRC/lib" "$RUNNER_TEMP/app/lib"
           cp "$SRC/pubspec.yaml" "$RUNNER_TEMP/app/pubspec.yaml"
           sed -i 's/android:label="[^"]*"/android:label="Pulse"/' "$RUNNER_TEMP/app/android/app/src/main/AndroidManifest.xml"
+          if [ -f "$RUNNER_TEMP/app/android/app/build.gradle.kts" ]; then
+            sed -i 's/flutter\.minSdkVersion/maxOf(flutter.minSdkVersion, 24)/' "$RUNNER_TEMP/app/android/app/build.gradle.kts"
+          fi
+          if [ -f "$RUNNER_TEMP/app/android/app/build.gradle" ]; then
+            sed -i 's/flutter\.minSdkVersion/Math.max(flutter.minSdkVersion, 24)/' "$RUNNER_TEMP/app/android/app/build.gradle"
+          fi
+
+      - name: Firebase config
+        run: |
+          SRC="${{ steps.find.outputs.dir }}"
+          if [ ! -f "$SRC/firebase/google-services.json" ]; then
+            echo "Нет файла $SRC/firebase/google-services.json"
+            echo "Скачайте его в Firebase Console (Настройки проекта, ваше Android-приложение) и положите в папку firebase"
+            exit 1
+          fi
+          python3 "$SRC/tools/make_firebase_options.py" "$SRC/firebase/google-services.json" "$RUNNER_TEMP/app/lib/firebase_options.dart"
 
       - name: Build release APK
         run: |
